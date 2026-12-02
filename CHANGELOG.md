@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.4.1 — Metrics-only key
+
+**`BANDITDB_METRICS_KEY`** opens the operator view of `/metrics` and no other
+route. Dashboards and scrapers no longer need a no-tenant API key, which also
+reads every tenant's campaigns. Values under 32 characters are ignored.
+`deploy/set-metrics-key.sh` generates one on the VM without printing it.
+
 ## v2.4.0 — Decision provenance in exports
 
 **Every exported decision carries its provenance.** Parquet shards gain:
