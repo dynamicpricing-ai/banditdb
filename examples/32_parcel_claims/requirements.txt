@@ -1,0 +1,13 @@
+banditdb-python>=0.4.0
+numpy
+pandas
+pyarrow
+matplotlib
+jinja2
+# to rebuild the notebook and run the tests
+nbformat
+nbclient
+ipykernel
+pytest
+# only to rebuild the LLM-only baseline cache (src/llm_baseline.py)
+# google-genai

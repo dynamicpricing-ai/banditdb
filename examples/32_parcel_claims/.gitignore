@@ -1,0 +1,3 @@
+.venv/
+.env
+# data/*.parquet is generated on first run (seeded), and *.parquet is ignored repo-wide
