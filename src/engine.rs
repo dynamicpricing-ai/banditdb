@@ -3537,6 +3537,9 @@ impl BanditDB {
                     // gone to the challenger's copy of the arm, and a plain
                     // fetch_sub on a base counter still at 0 wraps to u64::MAX.
                     if let Some(arm_state) = c.arms.read().get(best_arm.as_str()) {
+                        // `fetch_update` is deprecated in favour of `try_update` on newer
+                        // toolchains; allowed rather than renamed so older ones still build.
+                        #[allow(deprecated)]
                         let _ = arm_state.prediction_count.fetch_update(
                             Ordering::Relaxed,
                             Ordering::Relaxed,

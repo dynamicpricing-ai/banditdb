@@ -90,6 +90,10 @@ BANDITDB_PROVISION_KEY=
 # second, unmanaged way in.
 # BANDITDB_API_KEYS=
 
+# Read-only access to /metrics for the console's admin dashboard. Opens no other
+# route. Generate with deploy/set-metrics-key.sh rather than by hand.
+# BANDITDB_METRICS_KEY=
+
 # Auto-checkpoint thresholds. Both are safety nets over the periodic checkpoint;
 # whichever trips first wins.
 BANDITDB_CHECKPOINT_INTERVAL=1000

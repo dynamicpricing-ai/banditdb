@@ -101,6 +101,10 @@ pub struct KeyRegistry {
     /// first tenant is provisioned, and granting admin to anonymous callers
     /// during that window would be a hole no operator expects.
     provisioned: bool,
+    /// BANDITDB_METRICS_KEY: opens the operator view of `/metrics` and nothing
+    /// else. A no-tenant API key would do the same but also read every tenant's
+    /// campaigns, which is too much to hand a dashboard.
+    metrics_key: Option<Vec<u8>>,
 }
 
 impl KeyRegistry {
@@ -142,11 +146,30 @@ impl KeyRegistry {
         let provisioned = std::env::var("BANDITDB_PROVISION_KEY")
             .map(|v| !v.is_empty())
             .unwrap_or(false);
+        // Short keys are ignored rather than accepted: this one reads every
+        // campaign label in the process, so a guessable value must not work.
+        let metrics_key = std::env::var("BANDITDB_METRICS_KEY")
+            .ok()
+            .map(|k| k.trim().to_string())
+            .filter(|k| {
+                if k.len() >= 32 {
+                    true
+                } else {
+                    if !k.is_empty() {
+                        tracing::warn!(
+                            "BANDITDB_METRICS_KEY is shorter than 32 characters — ignored"
+                        );
+                    }
+                    false
+                }
+            })
+            .map(String::into_bytes);
         Self {
             keys,
             tenant_mode,
             tenants: RwLock::new(TenantStore::new()),
             provisioned,
+            metrics_key,
         }
     }
 
@@ -249,6 +272,14 @@ impl KeyRegistry {
     pub fn is_open(&self) -> bool {
         self.keys.is_empty() && !self.provisioned
     }
+    /// True only for BANDITDB_METRICS_KEY. Compared in constant time.
+    pub fn is_metrics_key(&self, provided: &str) -> bool {
+        match &self.metrics_key {
+            Some(k) => provided.as_bytes().ct_eq(k.as_slice()).unwrap_u8() == 1,
+            None => false,
+        }
+    }
+
     pub fn key_count(&self) -> usize {
         self.keys.len()
     }
@@ -687,6 +718,25 @@ async fn auth_middleware(
 
     req.extensions_mut().insert(auth);
     next.run(req).await
+}
+
+/// `/metrics` accepts BANDITDB_METRICS_KEY on top of the usual keys. That key is
+/// checked only here, so it opens no other route.
+async fn metrics_auth_middleware(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let provided = req
+        .headers()
+        .get("X-Api-Key")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if state.registry.is_metrics_key(provided) {
+        return next.run(req).await;
+    }
+    auth_middleware(State(state), ConnectInfo(addr), req, next).await
 }
 
 async fn require_role(
@@ -2011,12 +2061,16 @@ async fn handle_metrics(
         .get("X-Api-Key")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    let scope = match state.registry.authenticate(provided) {
-        Some(a) if a.role != Role::Suspended => match a.tenant_id {
-            Some(t) => MetricsScope::Tenant(format!("{t}/")),
-            None => MetricsScope::Operator,
-        },
-        _ => MetricsScope::Anonymous,
+    let scope = if state.registry.is_metrics_key(provided) {
+        MetricsScope::Operator
+    } else {
+        match state.registry.authenticate(provided) {
+            Some(a) if a.role != Role::Suspended => match a.tenant_id {
+                Some(t) => MetricsScope::Tenant(format!("{t}/")),
+                None => MetricsScope::Operator,
+            },
+            _ => MetricsScope::Anonymous,
+        }
     };
     let process_wide = !matches!(scope, MetricsScope::Tenant(_));
     // The label a campaign is shown under, or None if this caller may not see it.
@@ -2597,7 +2651,7 @@ async fn main() {
             .layer(DefaultBodyLimit::max(1024))
             .layer(middleware::from_fn_with_state(
                 Arc::clone(&metrics_state),
-                auth_middleware,
+                metrics_auth_middleware,
             ))
     };
 
