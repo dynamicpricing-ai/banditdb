@@ -627,3 +627,87 @@ fn arm_lifecycle_routes_are_wired_and_admin_only() {
         400
     );
 }
+
+const METRICS_KEY: &str = "metrics-only-0123456789abcdef0123456789";
+
+/// BANDITDB_METRICS_KEY is for a dashboard: it must open the operator view of
+/// `/metrics` and nothing else. A no-tenant API key would read every tenant's
+/// campaigns, so this key must never be accepted as one.
+#[test]
+fn metrics_key_opens_only_metrics() {
+    let srv = server_or_skip!(
+        18417,
+        &[
+            ("BANDITDB_METRICS_KEY", METRICS_KEY),
+            ("BANDITDB_PROVISION_KEY", "provision-key-for-test"),
+        ]
+    );
+    assert_eq!(srv.create_campaign(ADMIN_A, "camp_a"), 200);
+    assert_eq!(srv.create_campaign(ADMIN_B, "camp_b"), 200);
+
+    let (status, body) = srv.get("/metrics", Some(METRICS_KEY)).expect("reachable");
+    assert_eq!(status, 200, "the metrics key must reach /metrics: {body}");
+    assert!(
+        body.contains("tenant_a/camp_a") && body.contains("tenant_b/camp_b"),
+        "the metrics key gets the operator view: {body}"
+    );
+    assert!(
+        body.contains("banditdb_wal_healthy"),
+        "including process-wide series: {body}"
+    );
+
+    for path in [
+        "/campaigns",
+        "/campaign/tenant_a%2Fcamp_a",
+        "/campaign/camp_a",
+        "/export",
+        "/admin/tenants",
+        "/admin/tenants/tenant_a/campaigns",
+        "/health/detail",
+    ] {
+        let (status, body) = srv.get(path, Some(METRICS_KEY)).expect("reachable");
+        assert!(
+            status == 401 || status == 404,
+            "metrics key must not open {path}: {status} {body}"
+        );
+        assert!(
+            !body.contains("camp_a") && !body.contains("camp_b"),
+            "metrics key leaked campaigns on {path}: {body}"
+        );
+    }
+    let (status, _) = srv
+        .post("/checkpoint", Some(METRICS_KEY), "{}")
+        .expect("reachable");
+    assert_eq!(status, 401, "metrics key must not checkpoint");
+    let (status, _) = srv
+        .post(
+            "/campaign",
+            Some(METRICS_KEY),
+            r#"{"campaign_id":"x","arms":["a","b"],"feature_dim":2}"#,
+        )
+        .expect("reachable");
+    assert_eq!(status, 401, "metrics key must not create campaigns");
+
+    // Near misses are not the key.
+    for wrong in [
+        &METRICS_KEY[..METRICS_KEY.len() - 1],
+        "",
+        "METRICS-ONLY-0123456789ABCDEF0123456789",
+    ] {
+        let (status, _) = srv.get("/metrics", Some(wrong)).expect("reachable");
+        assert_eq!(status, 401, "{wrong:?} must not reach /metrics");
+    }
+
+    // Tenant keys keep their narrowed view.
+    let (status, body) = srv.get("/metrics", Some(READER_A)).expect("reachable");
+    assert_eq!(status, 200);
+    assert!(!body.contains("camp_b"), "tenant view widened: {body}");
+}
+
+/// A short metrics key is ignored, not accepted: it reads every campaign label.
+#[test]
+fn short_metrics_key_is_ignored() {
+    let srv = server_or_skip!(18418, &[("BANDITDB_METRICS_KEY", "short")]);
+    let (status, _) = srv.get("/metrics", Some("short")).expect("reachable");
+    assert_eq!(status, 401, "a short metrics key must not work");
+}
