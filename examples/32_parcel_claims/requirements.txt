@@ -1,0 +1,5 @@
+banditdb-python>=0.4.0
+numpy
+pandas
+matplotlib
+jinja2
