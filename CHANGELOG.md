@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.5.0 — Decision model in Parquet footers
 
 **Parquet shards name the decision model behind their features.** When a
 campaign's `metadata` has a `decision_model` (for example
