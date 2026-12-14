@@ -25,7 +25,9 @@ use uuid::Uuid;
 
 // The Parquet export lives in `crate::export`. Re-exported here because callers
 // and tests have always reached it as `banditdb::engine::...`.
-pub use crate::export::{export_location, prune_export_shards, shard_stem, write_campaign_parquet};
+pub use crate::export::{
+    export_location, prune_export_shards, shard_stem, write_campaign_parquet, DECISION_MODEL_KEY,
+};
 
 /// Basis-point bounds for the Progressive tournament traffic ramp.
 const BPS_FLOOR: u32 = 1_000; // 10% — minimum challenger exploration
@@ -2135,6 +2137,18 @@ impl BanditDB {
             .and_then(|v| v.parse().ok())
             .unwrap_or(50);
 
+        // Each campaign's `metadata.decision_model`, stamped into its shards'
+        // footers so exported features can be traced to the model that produced them.
+        let decision_models: HashMap<String, serde_json::Value> = self
+            .campaigns
+            .read()
+            .iter()
+            .filter_map(|(id, c)| {
+                let model = c.metadata.as_ref()?.get("decision_model")?;
+                (!model.is_null()).then(|| (id.clone(), model.clone()))
+            })
+            .collect();
+
         let parquet_rows = tokio::task::spawn_blocking(move || {
             crate::export::export_wal_segment(
                 &wal_path_clone,
@@ -2142,6 +2156,7 @@ impl BanditDB {
                 wal_offset,
                 &export_dir_clone,
                 export_retain,
+                &decision_models,
             )
         })
         .await;
