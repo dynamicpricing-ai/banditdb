@@ -17,12 +17,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// rewarded decision, plus the unrewarded ones when `BANDITDB_EXPORT_UNREWARDED=1`
 /// recorded their expiry. Returns the number of rows written. Blocking: run it off the async
 /// runtime.
+///
+/// `decision_models` maps a campaign id to its `metadata.decision_model`, which is
+/// written into the footer of that campaign's shards (see `DECISION_MODEL_KEY`).
 pub(crate) fn export_wal_segment(
     wal_path: &str,
     wal_fmt: WalFormat,
     wal_offset: u64,
     export_dir: &str,
     export_retain: usize,
+    decision_models: &HashMap<String, serde_json::Value>,
 ) -> usize {
     // One pass over the segment. A decision's prediction comes from its
     // `Predicted` record, or from the copy carried by its reward or expiry record
@@ -133,7 +137,14 @@ pub(crate) fn export_wal_segment(
                 .push(interaction);
         }
         for (feature_dim, group) in &by_dim {
-            match write_campaign_parquet(export_dir, &campaign_id, group, *feature_dim) {
+            let decision_model = decision_models.get(&campaign_id);
+            match write_campaign_parquet(
+                export_dir,
+                &campaign_id,
+                group,
+                *feature_dim,
+                decision_model,
+            ) {
                 Err(e) => {
                     tracing::error!(campaign = %campaign_id, feature_dim, error = %e, "checkpoint: Parquet write failed")
                 }
@@ -144,6 +155,22 @@ pub(crate) fn export_wal_segment(
 
     rows
 }
+
+/// Parquet footer key holding the campaign's `metadata.decision_model`, as JSON.
+///
+/// A shard's feature columns are the answers of whatever model produced the
+/// context (e.g. Jev questions). Without the model's name and version beside
+/// them, a shard read months later cannot be traced to the model version that
+/// produced it. The value is the campaign's `decision_model` object verbatim;
+/// the key is absent when the campaign has none.
+///
+/// It is the campaign's metadata at export time. Metadata is fixed at creation,
+/// so it matches every row unless the campaign id was deleted and recreated
+/// within the exported WAL segment.
+pub const DECISION_MODEL_KEY: &str = "banditdb.decision_model";
+
+/// Rows per Parquet row group, as polars' own `ParquetWriter::finish` uses.
+const ROW_GROUP_SIZE: usize = 512 * 512;
 
 /// Where a campaign's Parquet shards live: a directory and the file-name stem.
 ///
@@ -253,6 +280,7 @@ pub fn write_campaign_parquet(
     campaign_id: &str,
     interactions: &[CompletedInteraction],
     feature_dim: usize,
+    decision_model: Option<&serde_json::Value>,
 ) -> Result<(), String> {
     if interactions.is_empty() {
         return Ok(());
@@ -278,12 +306,39 @@ pub fn write_campaign_parquet(
     let tmp = dir.join(format!("{stem}_{timestamp_us}.parquet.tmp"));
 
     let mut file = File::create(&tmp).map_err(|e| e.to_string())?;
-    ParquetWriter::new(&mut file)
-        .with_compression(ParquetCompression::Snappy)
-        .finish(&mut df)
-        .map_err(|e| e.to_string())?;
+    write_parquet(&mut file, &mut df, decision_model).map_err(|e| e.to_string())?;
     fs::rename(tmp, path).map_err(|e| e.to_string())?;
 
+    Ok(())
+}
+
+/// `ParquetWriter::finish`, plus footer key-value metadata. polars 0.41 has no
+/// option for footer metadata (its `finish` always ends the file with `None`), so
+/// this drives the batched writer and ends the file itself.
+fn write_parquet(
+    file: &mut File,
+    df: &mut DataFrame,
+    decision_model: Option<&serde_json::Value>,
+) -> PolarsResult<()> {
+    let key_value = decision_model.map(|model| {
+        vec![polars_parquet::parquet::metadata::KeyValue {
+            key: DECISION_MODEL_KEY.to_string(),
+            value: Some(model.to_string()),
+        }]
+    });
+    let mut batched = ParquetWriter::new(file)
+        .with_compression(ParquetCompression::Snappy)
+        .batched(&df.schema())?;
+    // One row group per slice; `write_batch` writes each chunk as a row group.
+    let mut offset = 0;
+    while offset < df.height() {
+        let mut slice = df.slice(offset as i64, ROW_GROUP_SIZE);
+        slice.as_single_chunk_par();
+        batched.write_batch(&slice)?;
+        offset += ROW_GROUP_SIZE;
+    }
+    let mut writer = batched.get_writer().lock().unwrap();
+    writer.end(key_value)?;
     Ok(())
 }
 

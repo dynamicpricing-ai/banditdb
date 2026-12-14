@@ -1,6 +1,6 @@
 [package]
 name = "banditdb"
-version = "2.4.1"
+version = "2.5.0"
 edition = "2021"
 description = "An ultra-fast Contextual Bandit Database"
 license = "Apache-2.0"
@@ -22,6 +22,8 @@ tower-http         = { version = "0.5", features = ["trace", "cors"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 polars = { version = "0.41", features = ["json", "parquet", "lazy"] }
+# Same version polars pulls in; needed only for the Parquet footer KeyValue type.
+polars-parquet = "=0.41.3"
 rand = "0.8"
 rand_distr = "0.4"
 subtle = "2"

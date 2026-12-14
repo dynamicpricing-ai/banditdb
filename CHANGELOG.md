@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.5.0 — Decision model in Parquet footers
+
+**Parquet shards name the decision model behind their features.** When a
+campaign's `metadata` has a `decision_model` (for example
+`{"provider": "typesafe", "name": "jev", "version": "claims-v3", ...}`), each
+export shard for that campaign carries it as JSON in the Parquet footer under
+`banditdb.decision_model`. A shard read on its own can then be traced to the
+model version that produced its context. Read it with
+`pyarrow.parquet.read_metadata(path).metadata[b"banditdb.decision_model"]`.
+Campaigns without `decision_model` write no key. Columns and rows are unchanged.
+
+The value is the campaign's metadata when the shard is written. If a campaign id
+is deleted and recreated within one WAL segment, older rows in that shard get
+the new campaign's model.
+
 ## v2.4.1 — Metrics-only key
 
 **`BANDITDB_METRICS_KEY`** opens the operator view of `/metrics` and no other

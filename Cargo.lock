@@ -208,7 +208,7 @@ dependencies = [
 
 [[package]]
 name = "banditdb"
-version = "2.4.1"
+version = "2.5.0"
 dependencies = [
  "axum",
  "candle-core",
@@ -219,6 +219,7 @@ dependencies = [
  "ndarray",
  "parking_lot",
  "polars",
+ "polars-parquet",
  "rand 0.8.7",
  "rand_distr 0.4.3",
  "rmp-serde",
@@ -3242,10 +3243,11 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.149"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83fc039473c5595ace860d8c4fafa220ff474b3fc6bfdb4293327f1a37e94d86"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
  "indexmap",
  "itoa",
  "memchr",

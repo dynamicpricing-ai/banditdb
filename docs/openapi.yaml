@@ -344,11 +344,13 @@ paths:
                 metadata:
                   type: object
                   description: >
-                    Free-form JSON (64 KB max), stored with the campaign and not
-                    interpreted by the server. Conventional keys: `features` (name of
+                    Free-form JSON (64 KB max), stored with the campaign. The server
+                    interprets none of it. Conventional keys: `features` (name of
                     each context position), `context` (SDK vector layout) and
                     `decision_model` ({provider, name, version, questions}) for the
-                    model that produced the context.
+                    model that produced the context. `decision_model`, when present,
+                    is copied verbatim into each Parquet export shard's footer
+                    under the key `banditdb.decision_model`.
                 decay_half_life_hours:
                   type: number
                   nullable: true
